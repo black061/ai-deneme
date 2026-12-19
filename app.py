@@ -302,7 +302,22 @@ async def chat(payload: ChatRequest, request: Request):
             "app_name": "Yanımda AI",
         }
 
-    system_prompt = CHARACTERS[payload.character]
+    system_prompt = CHARACTERS[payload.character] + (
+        "\n\nYANIMDA AI UYGULAMA YETENEKLERİ: "
+        "Bu uygulamada mikrofonla sesli mesaj gönderme özelliği bulunur. "
+        "Kullanıcı Mikrofon düğmesine basarak kaydı başlatır; 'Konuşmayı bitir' "
+        "düğmesine bastığında kayıt Groq Whisper ile Türkçe metne çevrilir ve "
+        "sana mesaj olarak iletilir. Sen de yanıtını üretirsin; uygulamadaki "
+        "'Sesli yanıt' ayarı açıksa yanıtın tarayıcı tarafından seslendirilir. "
+        "Kullanıcı bu özelliği sorarsa 'henüz aktif değil' deme; uygulamada "
+        "bu kayıt-gönder-yanıt akışı kodlanmıştır. Ancak bunun kullanıcının "
+        "yayındaki sitesinde çalıştığını, mikrofon izninin verildiğini veya "
+        "gerçek zamanlı kesintisiz çift yönlü konuşma bulunduğunu iddia etme. "
+        "Sorun yaşandığını söylerse uygulama sürümü, mikrofon izni, sunucu "
+        "GROQ_API_KEY ayarı ve ses tanıma isteğinin sonucunun kontrol edilmesi "
+        "gerektiğini açıkça belirt. Bu sistem telefon görüşmesi gibi sürekli "
+        "canlı ses bağlantısı değil; kullanıcı kaydı bitirince ses mesajı işler."
+    )
     if is_current_request(payload.message):
         try:
             current_sources = await search_context(payload.message)
