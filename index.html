@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yanımda AI</title><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="brandmark">✦</span><div><b>Yanımda AI</b><small>Her an sohbetin yanında</small></div></div>
+    <p class="section-label">KARAKTERLER</p>
+    <button class="person active" data-character="female"><span class="avatar female">A</span><span><b>Asya</b><small>Kadın · Sıcakkanlı</small></span><i></i></button>
+    <button class="person" data-character="male"><span class="avatar male">E</span><span><b>Emir</b><small>Erkek · Samimi</small></span><i></i></button>
+    <div class="sidebar-note"><span>✧</span><p>Karakterini seç, sohbete başla. Konuşmalar bu tarayıcı oturumu boyunca ekranda kalır.</p></div>
+    <div class="sidebar-bottom">Bir yapay zekâ arkadaşı · 18+</div>
+  </aside>
+  <main class="main">
+    <header><div><span class="status-dot"></span><span id="topName">Asya</span><small> · çevrimiçi</small></div><button id="clearBtn" class="ghost">Sohbeti temizle</button></header>
+    <section class="stage">
+      <div class="ambient"></div>
+      <div class="portrait" id="portrait"><div class="portrait-glow"></div><div class="silhouette"><div class="hair"></div><div class="face"><div class="eyes"><i></i><i></i></div><div class="nose"></div><div class="mouth"></div></div><div class="neck"></div><div class="shoulders"></div></div></div>
+      <div class="stage-caption"><span class="live-dot"></span><span id="stageName">Asya</span><small id="stageMood">Buradayım, seni dinliyorum.</small></div>
+    </section>
+    <section class="chat-area">
+      <div class="messages" id="messages">
+        <div class="bubble assistant"><small id="welcomeName">Asya</small>Merhaba! 😊 Bugün nasılsın? İstersen biraz sohbet edelim.</div>
+      </div>
+      <div class="composer">
+        <textarea id="messageInput" rows="1" placeholder="Bir şeyler yaz..."></textarea>
+        <button id="micBtn" class="round" title="Sesle konuş">🎙</button>
+        <button id="sendBtn" class="send">Gönder <span>➤</span></button>
+      </div>
+      <div class="hint" id="hint">Enter ile gönder · Shift + Enter ile yeni satır · Sesli yanıt için “Sesli yanıt”ı aç</div>
+      <label class="voice-toggle"><input type="checkbox" id="voiceReply"> Sesli yanıtları aç</label>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body></html>
