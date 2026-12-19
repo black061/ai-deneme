@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const labels = { asya: "Asya", emir: "Emir" };
 const STORAGE_KEY = "yanimda-ai-conversations-v3";
-let character = "asya", mode = "3d", history = [], recognition = null, videoUrl = null, isSending = false;
+let character = "asya", mode = "3d", history = [], mediaRecorder = null, micStream = null, audioChunks = [], videoUrl = null, isSending = false;
 let newsCategory = "gundem";
 
 function readSaved() {
@@ -127,76 +127,71 @@ $("clearBtn").addEventListener("click", () => {
 });
 $("voiceReply").addEventListener("change", (e) => { if (!e.target.checked) stopSpeaking(); });
 
-function startMic() {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    alert("Bu tarayıcı sesle yazmayı desteklemiyor. Güncel Google Chrome veya Microsoft Edge kullan.");
+async function startMic() {
+  const button = $("micBtn");
+  // Pressing again stops the recording and sends it to Groq for Turkish transcription.
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    button.textContent = "Ses işleniyor…";
+    button.disabled = true;
+    mediaRecorder.stop();
     return;
   }
-  if (recognition) {
-    recognition.stop();
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    alert("Bu tarayıcı mikrofon kaydını desteklemiyor. Güncel Chrome veya Edge kullan ve siteyi HTTPS üzerinden aç.");
     return;
   }
-
-  const instance = new SpeechRecognition();
-  recognition = instance;
-  let finalTranscript = "";
-  let hadError = false;
-  instance.lang = "tr-TR";
-  instance.interimResults = true;
-  // Keep listening until the user presses the microphone button again.
-  instance.continuous = true;
-  $("micBtn").textContent = "Dinleniyor… (Bitir)";
-  $("micBtn").classList.add("listening");
-
-  instance.onresult = (event) => {
-    let interim = "";
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const part = event.results[i][0]?.transcript || "";
-      if (event.results[i].isFinal) finalTranscript += part + " ";
-      else interim += part;
-    }
-    $("messageInput").value = (finalTranscript + interim).trim();
-  };
-
-  instance.onerror = (event) => {
-    hadError = true;
-    const messages = {
-      "not-allowed": "Mikrofon izni engellendi. Chrome site ayarlarından mikrofon iznini 'İzin ver' yap.",
-      "service-not-allowed": "Tarayıcının ses tanıma servisine izin verilmiyor. Chrome veya Edge ile tekrar dene.",
-      "audio-capture": "Mikrofon bulunamadı veya başka bir uygulama tarafından kullanılıyor.",
-      "network": "Tarayıcının Türkçe ses tanıma servisine bağlanılamadı. İnternet bağlantını kontrol et.",
-      "no-speech": "Ses algılanmadı. Mikrofonuna konuşup tekrar dene.",
-      "language-not-supported": "Türkçe ses tanıma bu tarayıcıda desteklenmiyor."
-    };
-    const message = messages[event.error] || `Mikrofon hatası: ${event.error || "bilinmeyen hata"}`;
-    $("micBtn").textContent = "Tekrar dene";
-    $("micBtn").classList.remove("listening");
-    // Show a useful reason instead of silently closing the microphone.
-    if (event.error !== "no-speech") alert(message);
-  };
-
-  instance.onend = () => {
-    if (recognition === instance) recognition = null;
-    $("micBtn").textContent = "Mikrofon";
-    $("micBtn").classList.remove("listening");
-    const transcript = finalTranscript.trim() || $("messageInput").value.trim();
-    if (transcript && !isSending) {
-      $("messageInput").value = transcript;
-      send(transcript);
-    } else if (!hadError && !transcript) {
-      $("micBtn").textContent = "Tekrar dene";
-    }
-  };
-
   try {
-    instance.start();
+    micStream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+    audioChunks = [];
+    const mimeCandidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+    const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type));
+    mediaRecorder = mimeType ? new MediaRecorder(micStream, {mimeType}) : new MediaRecorder(micStream);
+    mediaRecorder.ondataavailable = (event) => { if (event.data && event.data.size) audioChunks.push(event.data); };
+    mediaRecorder.onerror = () => {
+      button.disabled = false; button.textContent = "Mikrofon";
+      alert("Mikrofon kaydı sırasında hata oluştu. Mikrofon iznini ve cihaz bağlantısını kontrol et.");
+      cleanupMic();
+    };
+    mediaRecorder.onstop = async () => {
+      const type = mediaRecorder?.mimeType || mimeType || "audio/webm";
+      const blob = new Blob(audioChunks, {type});
+      cleanupMic();
+      if (!blob.size) {
+        button.disabled = false; button.textContent = "Mikrofon";
+        alert("Ses kaydı boş geldi. Mikrofonuna konuşup tekrar dene.");
+        return;
+      }
+      try {
+        const ext = type.includes("ogg") ? "ogg" : type.includes("mp4") ? "mp4" : "webm";
+        const form = new FormData();
+        form.append("file", blob, `microphone.${ext}`);
+        const response = await fetch("/api/transcribe", {method:"POST", body:form});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Ses işleme hatası (${response.status})`);
+        const transcript = (data.text || "").trim();
+        if (!transcript) throw new Error("Konuşman yazıya çevrilemedi. Tekrar deneyebilir misin?");
+        $("messageInput").value = transcript;
+        await send(transcript);
+      } catch (error) {
+        alert(error.message || "Ses karşıya gönderilemedi. Tekrar dene.");
+      } finally {
+        button.disabled = false; button.textContent = "Mikrofon";
+      }
+    };
+    mediaRecorder.start(250);
+    button.textContent = "Bitir ve gönder";
+    button.classList.add("listening");
   } catch (error) {
-    recognition = null;
-    $("micBtn").textContent = "Tekrar dene";
-    $("micBtn").classList.remove("listening");
-    alert("Mikrofon başlatılamadı. Sayfayı yenileyip tekrar dene.");
+    cleanupMic(); button.disabled = false; button.textContent = "Mikrofon";
+    const reason = error?.name === "NotAllowedError" ? "Mikrofon izni reddedildi. Adres çubuğundaki site ayarlarından Mikrofon → İzin ver yap." : error?.name === "NotFoundError" ? "Bilgisayarda mikrofon bulunamadı." : `Mikrofon açılamadı: ${error?.message || "bilinmeyen hata"}`;
+    alert(reason);
   }
+}
+function cleanupMic() {
+  if (micStream) micStream.getTracks().forEach((track) => track.stop());
+  micStream = null; mediaRecorder = null; audioChunks = [];
+  const button = $("micBtn");
+  if (button) button.classList.remove("listening");
 }
 $("micBtn").addEventListener("click", startMic);
 $("infoBtn").addEventListener("click", () => alert("Yanımda AI: Asya ve Emir karakterleriyle sohbet edebilir, güncel haberleri görüntüleyebilirsin."));

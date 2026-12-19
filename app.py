@@ -10,7 +10,7 @@ from typing import Literal
 from urllib.parse import quote_plus
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from openai import (
@@ -190,6 +190,52 @@ async def search_context(message: str) -> str:
         f"- {item['title']} | Kaynak: {item['source']} | Tarih: {item['published']} | URL: {item['url']}"
         for item in items
     )
+
+@app.post("/api/transcribe")
+async def transcribe_audio(request: Request, file: UploadFile = File(...)):
+    """Receive a real browser microphone recording and transcribe it with Groq Whisper."""
+    limit_request(request, maximum=20)
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(503, "Groq anahtarı ayarlı değil. Render Environment bölümünde GROQ_API_KEY tanımla.")
+    allowed = {"audio/webm", "audio/ogg", "audio/wav", "audio/mp4", "audio/mpeg", "audio/mp3", "audio/x-m4a"}
+    content_type = (file.content_type or "").split(";")[0].lower()
+    if content_type not in allowed:
+        raise HTTPException(415, f"Desteklenmeyen ses biçimi: {content_type or 'bilinmiyor'}")
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(400, "Mikrofondan ses kaydı alınamadı. Tekrar dene.")
+    if len(audio_bytes) > 20 * 1024 * 1024:
+        raise HTTPException(413, "Ses kaydı çok uzun. Daha kısa konuşup tekrar dene.")
+    try:
+        client = OpenAI(api_key=api_key, base_url=GROQ_BASE_URL, timeout=60.0, max_retries=0)
+        result = client.audio.transcriptions.create(
+            file=(file.filename or "microphone.webm", audio_bytes),
+            model="whisper-large-v3-turbo",
+            language="tr",
+            response_format="json",
+            temperature=0.0,
+        )
+        transcript = (result.text or "").strip()
+        if not transcript:
+            raise HTTPException(422, "Ses kaydında anlaşılır konuşma bulamadım. Biraz daha yüksek sesle tekrar dene.")
+        return {"text": transcript, "app_name": "Yanımda AI"}
+    except HTTPException:
+        raise
+    except AuthenticationError:
+        raise HTTPException(502, "Groq API anahtarı kabul edilmedi. Render'daki GROQ_API_KEY değerini kontrol et.")
+    except RateLimitError:
+        raise HTTPException(503, "Groq ses işleme kotası dolmuş olabilir. Biraz bekleyip tekrar dene.")
+    except (APIConnectionError, APITimeoutError):
+        raise HTTPException(503, "Groq ses tanıma servisine bağlanılamadı. İnternet bağlantısını kontrol et.")
+    except APIStatusError as exc:
+        logger.error("Groq transcription HTTP error: %s", exc.status_code)
+        raise HTTPException(502, f"Ses tanıma servisi hata verdi (HTTP {exc.status_code}).")
+    except Exception:
+        logger.exception("Unexpected transcription error")
+        raise HTTPException(500, "Ses kaydı işlenirken beklenmeyen hata oluştu.")
+    finally:
+        await file.close()
 
 @app.post("/api/chat")
 async def chat(payload: ChatRequest, request: Request):

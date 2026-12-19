@@ -35,3 +35,6 @@ https://ai-deneme.onrender.com/api/news
 
 /api/health içinde ai_mode=configured görünmesi anahtarın Render ortamında olduğunu gösterir.
 Sohbeti ve haberleri ayrıca tarayıcıda test et.
+
+
+SESLE SOHBET: Mikrofon düğmesine bas, konuş, ardından "Bitir ve gönder" düğmesine bas. Kayıt Groq Whisper ile Türkçe metne çevrilir; yanıt uygulamanın sesli yanıt ayarı açıksa okunur. Render ortamında GROQ_API_KEY bulunmalıdır.
