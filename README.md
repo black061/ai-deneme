@@ -1,35 +1,38 @@
-# Yanımda AI — başlangıç sürümü
+# Yanımda AI — Profesyonel başlangıç sürümü
 
-Bu proje yeni bir web sitesi için çalışan bir başlangıç uygulamasıdır:
-- Asya (kadın) ve Emir (erkek) karakter seçimi
-- Yazılı sohbet
-- Tarayıcı mikrofonuyla Türkçe konuşmayı yazıya çevirme (Web Speech API desteğine bağlı)
-- Tarayıcı metin-ses özelliğiyle yanıtları sesli okuma
-- OpenAI API anahtarı eklenirse gerçek AI yanıtları
+## Özellikler
+- Asya ve Emir karakter seçimi
+- Premium koyu arayüz, masaüstü ve mobil uyum
+- 3D-stil CSS avatar görünümü
+- Video modu: kendi MP4/WebM avatar videonu cihazından seçip oynatabilirsin
+- Tarayıcı mikrofonu ile konuşmayı yazıya çevirme (Chrome/Edge destek durumuna bağlı)
+- Tarayıcı metin-ses (TTS) ile yanıtları sesli okuma
+- OpenAI API anahtarı eklenirse AI sohbeti
+- API anahtarı yoksa sınırlı demo sohbeti
+- Sohbet geçmişi sayfa oturumu boyunca bellekte tutulur
 
-## Windows'ta çalıştırma
+## Windows'ta yerelde çalıştırma
+1. Python 3.10+ yükle.
+2. ZIP'i çıkarıp klasörde PowerShell aç.
+3. `py -m venv .venv`
+4. `.venv\Scripts\Activate.ps1`
+5. `pip install -r requirements.txt`
+6. İsteğe bağlı: `.env.example` dosyasını `.env` olarak kopyala. API anahtarını sunucu ortam değişkeni olarak tanımla:
+   `$env:OPENAI_API_KEY="senin_api_anahtarin"`
+7. `uvicorn app:app --reload`
+8. `http://127.0.0.1:8000` adresini aç.
 
-1. Python 3.10+ kur.
-2. ZIP'i klasöre çıkar ve o klasörde terminal aç.
-3. Sanal ortam oluştur:
-   `py -m venv .venv`
-4. Etkinleştir:
-   PowerShell: `.venv\Scripts\Activate.ps1`
-   CMD: `.venv\Scripts\activate.bat`
-5. Paketleri yükle:
-   `pip install -r requirements.txt`
-6. `.env.example` dosyasını `.env` olarak kopyala. `OPENAI_API_KEY` değerini kendi API anahtarınla doldur.
-7. PowerShell'de anahtarı bu oturum için tanımla:
-   `$env:OPENAI_API_KEY="sk-..."`
-   İsteğe bağlı model:
-   `$env:OPENAI_MODEL="gpt-4.1-mini"`
-8. Başlat:
-   `uvicorn app:app --reload`
-9. Tarayıcıda `http://127.0.0.1:8000` aç.
+API anahtarı olmadan site arayüzü, video/3D modları ve mikrofon/ses özellikleri denenebilir; sohbetler demo yanıtları verir. Gerçek, bağlama duyarlı AI sohbeti için API anahtarı gerekir ve kullanım ücretli olabilir.
 
-## Önemli notlar
-- API anahtarını asla HTML/JavaScript içine koyma; yalnızca sunucu ortam değişkeninde tut.
-- Gerçek AI yanıtları API kullanımı ve ücretlendirme gerektirebilir.
-- Mikrofon ve ses özellikleri tarayıcıya göre değişir. Yerel `localhost` genellikle güvenli bağlam sayılır.
-- Bu sürümde karakter portreleri tasarım amaçlı yer tutucudur; fotogerçekçi animasyon, dudak senkronizasyonu ve sürekli canlı sesli diyalog henüz eklenmedi.
-- Sohbet geçmişi şu an sunucuda kalıcı saklanmaz; sayfa oturumu içinde tarayıcı belleğinde tutulur.
+## GitHub + Render
+- GitHub'da boş repo oluştur.
+- ZIP'i çıkar, içindeki dosya ve `static` klasörünü repo köküne yükle.
+- `.env` veya API anahtarını GitHub'a yükleme.
+- Render > New > Web Service > GitHub deposunu seç.
+- Build: `pip install -r requirements.txt`
+- Start: `uvicorn app:app --host 0.0.0.0 --port $PORT`
+- Environment Variables içine gerekirse `OPENAI_API_KEY` ekle.
+- Ücretsiz hosting planlarının uykuya geçme, kaynak ve kullanım sınırları olabilir.
+
+## Gerçekçilik hakkında dürüst not
+3D görünüm bu sürümde CSS ile hazırlanmış stilize bir avatar prototipidir; gerçek bir 3D insan modeli değildir. Video modunda kullanıcı kendi avatar videosunu seçer; sistem otomatik fotogerçekçi konuşan video üretmez. Tarayıcı sesleri cihaz ve işletim sistemine göre değişir. Gerçek zamanlı doğal sesli AI, yüksek kaliteli avatar animasyonu ve dudak senkronizasyonu sonraki entegrasyon aşamasıdır.

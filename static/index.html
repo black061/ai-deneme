@@ -1,0 +1,48 @@
+<!doctype html><html lang="tr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0c12"><title>Yanımda AI — Sana eşlik eden sohbet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css"></head><body>
+<div class="shell">
+<aside class="sidebar">
+  <div class="brand"><div class="brand-icon">✦</div><div><b>yanımda<span>.ai</span></b><small>Bir sohbet kadar yakın</small></div></div>
+  <div class="side-title">KARAKTERLER</div>
+  <button class="character active" data-character="asya"><div class="mini-avatar asya-mini">A</div><div class="char-info"><b>Asya</b><small>Kadın · Sıcakkanlı</small></div><span class="online"></span></button>
+  <button class="character" data-character="emir"><div class="mini-avatar emir-mini">E</div><div class="char-info"><b>Emir</b><small>Erkek · Samimi</small></div><span class="online"></span></button>
+  <div class="side-card"><div class="spark">✧</div><b>Kendi ritminde sohbet et</b><p>Yazabilir, mikrofonla konuşabilir veya karakterinin sesli yanıt vermesini açabilirsin.</p></div>
+  <div class="side-footer"><span class="secure">●</span> Gizlilik odaklı prototip <span class="version">v0.2</span></div>
+</aside>
+<main class="workspace">
+<header class="topbar"><div class="crumb">Sohbet alanı <span>/</span> <b id="headerName">Asya</b></div><div class="top-actions"><span class="status"><i></i> Hazır</span><button id="clearBtn" class="clear-btn">↺ <span>Yeni sohbet</span></button></div></header>
+<section class="content">
+  <section class="visual-column">
+    <div class="visual-card">
+      <div class="visual-top"><div><span class="eyebrow">ŞİMDİ SENİNLE</span><h1 id="visualName">Asya</h1><p id="mood">Seni dinliyorum.</p></div><div class="live-pill"><i></i> HAZIR</div></div>
+      <div class="avatar-stage" id="avatarStage">
+        <div class="orb orb-one"></div><div class="orb orb-two"></div>
+        <div class="avatar3d asya" id="avatar3d" aria-label="Stilize 3D karakter görseli">
+          <div class="body-shape"></div><div class="neck"></div><div class="hair-back"></div>
+          <div class="head"><div class="hair-cap"></div><div class="brow brow-left"></div><div class="brow brow-right"></div><div class="eye eye-left"><i></i></div><div class="eye eye-right"><i></i></div><div class="nose"></div><div class="lips"></div><div class="ear ear-left"></div><div class="ear ear-right"></div></div>
+          <div class="hair-front"></div><div class="shine"></div>
+        </div>
+        <video id="avatarVideo" class="avatar-video" playsinline loop muted></video>
+        <div class="video-empty" id="videoEmpty"><div class="video-icon">▶</div><b>Video karakter modu</b><span>Kendi MP4 veya WebM avatar videonu ekle</span><label class="upload-btn">Video seç<input id="videoUpload" type="file" accept="video/mp4,video/webm"></label></div>
+        <div class="voice-bars" id="voiceBars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="visual-bottom"><div class="mode-switch"><button class="mode active" data-mode="3d">◇ 3D görünüm</button><button class="mode" data-mode="video">▷ Video görünüm</button></div><div class="visual-note">Karakter görseli prototipi</div></div>
+    </div>
+    <div class="quick-settings">
+      <div class="setting"><div class="setting-icon">♫</div><div><b>Sesli yanıt</b><small>Yanıtları seslendir</small></div><label class="switch"><input type="checkbox" id="voiceReply" checked><span></span></label></div>
+      <div class="setting"><div class="setting-icon">🎙</div><div><b>Mikrofon</b><small>Konuşarak mesaj gönder</small></div><button class="mic-small" id="micBtn">Başlat</button></div>
+    </div>
+  </section>
+  <section class="chat-card">
+    <div class="chat-head"><div class="chat-head-avatar" id="chatInitial">A</div><div><b id="chatName">Asya</b><small><i></i> Sohbete hazır</small></div><button class="dots" title="Bilgi">···</button></div>
+    <div class="messages" id="messages"><div class="welcome"><div class="welcome-mark">✦</div><div><b id="welcomeName">Asya</b><span>Merhaba! Buradayım. 😊</span><p>Bugün nasıl hissediyorsun? İstersen gününden bahsedebilirsin.</p><time>ŞİMDİ</time></div></div></div>
+    <div class="typing" id="typing"><i></i><i></i><i></i><span>Yanıt hazırlanıyor</span></div>
+    <div class="composer-wrap"><div class="composer"><textarea id="messageInput" rows="1" placeholder="Mesajını yaz..."></textarea><button class="send" id="sendBtn" aria-label="Gönder">↑</button></div><div class="composer-foot"><span>Enter ile gönder · Shift + Enter yeni satır</span><span class="privacy">◇ Sohbet prototipi</span></div></div>
+  </section>
+</section>
+<footer class="page-footer">Yanımda AI <span>·</span> Bu karakterler yapay zekâ prototipidir; gerçek insan değildir.</footer>
+</main></div><script src="/static/app.js"></script></body></html>

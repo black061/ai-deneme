@@ -1,4 +1,4 @@
-fastapi
-uvicorn[standard]
-openai
-pydantic
+fastapi>=0.110
+uvicorn[standard]>=0.27
+openai>=1.30
+pydantic>=2.6
