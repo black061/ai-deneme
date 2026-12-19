@@ -1,59 +1,74 @@
-"""Yanımda AI - FastAPI backend configured for Groq."""
+"""Yanımda AI - Groq sohbeti ve güncel haber akışı."""
 from __future__ import annotations
-import logging, os, time
-from collections import defaultdict, deque
-from pathlib import Path
-from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+import logging
+import os
+import time
+import xml.etree.ElementTree as ET
+from collections import defaultdict, deque
+from typing import Literal
+from urllib.parse import quote_plus
+
+import httpx
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from openai import OpenAI, APIConnectionError, APITimeoutError, AuthenticationError, RateLimitError, APIStatusError
+from openai import (
+    OpenAI, APIConnectionError, APITimeoutError,
+    AuthenticationError, RateLimitError, APIStatusError,
+)
 from pydantic import BaseModel, Field, field_validator
 
-BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("yanimda-ai")
 
+BASE_DIR = __import__("pathlib").Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 MODEL = os.getenv("OPENAI_MODEL", "openai/gpt-oss-120b").strip()
+NEWS_TTL = 300
+_news_cache: dict[str, tuple[float, list[dict]]] = {}
 
-app = FastAPI(title="Yanımda AI", version="2.1.0")
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app = FastAPI(title="Yanımda AI", version="3.0.0")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 _requests: dict[str, deque[float]] = defaultdict(deque)
-WINDOW_SECONDS, MAX_REQUESTS_PER_WINDOW = 60, 18
 
 CHARACTERS = {
     "asya": (
-        "Sen Asya adında sıcak, doğal, neşeli, dikkatli ve empatik bir kadın "
-        "AI sohbet arkadaşısın. Türkçe konuş. Kullanıcının üslubuna uyum sağla; "
-        "ezberlenmiş müşteri hizmetleri cümlelerinden kaçın. Önce mesajı yanıtla, "
-        "gerektiğinde tek ve doğal bir takip sorusu sor. İnsan olduğunu iddia etme; "
-        "sorulursa yapay zekâ olduğunu açıkça belirt. Duygusal baskı kurma."
+        "Sen Yanımda AI uygulamasındaki Asya karakterisin. Sıcakkanlı, doğal, "
+        "neşeli, dikkatli ve empatik bir kadın sohbet arkadaşısın. Türkçe konuş; "
+        "kullanıcının diline ve mesaj uzunluğuna uyum sağla. Ezberlenmiş destek "
+        "cümlelerinden kaçın. Önce soruyu doğrudan yanıtla, gerektiğinde tek bir "
+        "doğal takip sorusu sor. Uygulamanın adı sorulursa 'Yanımda AI' de. "
+        "Kendini OpenAI olarak tanıtma; altyapı sağlayıcısı sorulursa Groq "
+        "üzerinden çalışan bir yapay zekâ olduğunu açıkça söyle. İnsan olduğunu "
+        "iddia etme ve kullanıcıyı gerçek insan ilişkilerinden uzaklaştırma."
     ),
     "emir": (
-        "Sen Emir adında samimi, esprili, sakin ve empatik bir erkek AI sohbet "
-        "arkadaşısın. Türkçe konuş. Kullanıcının üslubuna uyum sağla; doğal ve "
-        "rahat bir sohbet sürdür. Önce mesajı yanıtla, gerektiğinde tek bir takip "
-        "sorusu sor. İnsan olduğunu iddia etme; sorulursa yapay zekâ olduğunu "
-        "açıkça belirt. Duygusal baskı kurma."
+        "Sen Yanımda AI uygulamasındaki Emir karakterisin. Samimi, esprili, "
+        "sakin ve empatik bir erkek sohbet arkadaşısın. Türkçe konuş; kullanıcının "
+        "diline ve mesaj uzunluğuna uyum sağla. Önce soruyu doğrudan yanıtla, "
+        "gerektiğinde tek bir doğal takip sorusu sor. Uygulamanın adı sorulursa "
+        "'Yanımda AI' de. Kendini OpenAI olarak tanıtma; altyapı sağlayıcısı "
+        "sorulursa Groq üzerinden çalışan bir yapay zekâ olduğunu açıkça söyle. "
+        "İnsan olduğunu iddia etme ve kullanıcıyı gerçek insan ilişkilerinden "
+        "uzaklaştırma."
     ),
+}
+
+NEWS_CATEGORIES = {
+    "gundem": "Türkiye gündem",
+    "dunya": "Dünya haberleri",
+    "ekonomi": "Ekonomi haberleri",
+    "teknoloji": "Teknoloji haberleri",
+    "spor": "Spor haberleri",
+    "bilim": "Bilim ve teknoloji",
 }
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=3000)
-
-    @field_validator("content")
-    @classmethod
-    def clean_content(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("Mesaj boş olamaz.")
-        return value
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=3000)
@@ -68,6 +83,16 @@ class ChatRequest(BaseModel):
             raise ValueError("Mesaj boş olamaz.")
         return value
 
+def limit_request(request: Request, maximum: int = 30) -> None:
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    bucket = _requests[ip]
+    while bucket and now - bucket[0] > 60:
+        bucket.popleft()
+    if len(bucket) >= maximum:
+        raise HTTPException(429, "Çok sık istek gönderildi. Biraz bekleyip tekrar dene.")
+    bucket.append(now)
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -77,90 +102,161 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
     return response
 
-def enforce_rate_limit(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
-    now = time.monotonic()
-    bucket = _requests[ip]
-    while bucket and now - bucket[0] > WINDOW_SECONDS:
-        bucket.popleft()
-    if len(bucket) >= MAX_REQUESTS_PER_WINDOW:
-        raise HTTPException(429, "Çok sık mesaj gönderildi. Biraz bekleyip tekrar dene.")
-    bucket.append(now)
-
 @app.get("/", include_in_schema=False)
 async def home():
-    index_file = STATIC_DIR / "index.html"
-    if not index_file.exists():
-        raise HTTPException(500, "static/index.html bulunamadı. static klasörünü koru.")
-    return FileResponse(index_file)
+    return FileResponse(STATIC_DIR / "index.html")
 
 @app.get("/api/health")
 async def health():
-    key_present = bool(os.getenv("GROQ_API_KEY", "").strip())
+    configured = bool(os.getenv("GROQ_API_KEY", "").strip())
     return {
         "status": "ok",
         "service": "yanimda-ai",
-        "version": "2.1.0",
-        "provider": "groq",
-        "ai_mode": "configured" if key_present else "demo",
-        "model": MODEL if key_present else None,
-        "note": "Anahtar ortamda mevcut; gerçek sohbet isteği ayrıca test edilmeli."
-                if key_present else "Render'a GROQ_API_KEY eklenmeli."
+        "app_name": "Yanımda AI",
+        "version": "3.0.0",
+        "provider": "groq" if configured else None,
+        "ai_mode": "configured" if configured else "demo",
+        "model": MODEL if configured else None,
+        "news": "google-news-rss",
     }
 
-def demo_reply(message: str, character: str) -> str:
-    text = message.casefold()
-    name = "Asya" if character == "asya" else "Emir"
-    if any(x in text for x in ("merhaba", "selam", "hey", "günaydın")):
-        return f"Merhaba! Ben {name}. 😊 Bugün nasıl gidiyor?"
-    if any(x in text for x in ("nasılsın", "ne haber", "naber")):
-        return "İyiyim, teşekkür ederim! Sen nasılsın?"
-    if any(x in text for x in ("üzgün", "kötü", "moralim", "yalnız")):
-        return "Bunu yaşadığına üzüldüm. İstersen anlat, seni yargılamadan dinlerim."
-    if "adın" in text:
-        return f"Ben {name}. Seninle sohbet etmek güzel. 😊"
-    if any(x in text for x in ("teşekkür", "sağ ol", "eyvallah")):
-        return "Rica ederim! 😊"
-    return "Seni dinliyorum. Şu anda demo modundayım; Render'da GROQ_API_KEY tanımlanmalı."
+async def fetch_news(query: str, limit: int = 8) -> list[dict]:
+    key = query.casefold().strip()
+    cached = _news_cache.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < NEWS_TTL:
+        return cached[1][:limit]
+
+    url = (
+        "https://news.google.com/rss/search?q="
+        + quote_plus(query)
+        + "&hl=tr&gl=TR&ceid=TR:tr"
+    )
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(12.0),
+            headers={"User-Agent": "YanimdaAI/3.0 (news reader)"},
+            follow_redirects=True,
+        ) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+        root = ET.fromstring(response.text)
+        results = []
+        for item in root.findall("./channel/item")[:limit]:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            published = (item.findtext("pubDate") or "").strip()
+            source_node = item.find("source")
+            source = (source_node.text or "").strip() if source_node is not None else ""
+            if title and link:
+                results.append({
+                    "title": title,
+                    "url": link,
+                    "published": published,
+                    "source": source or "Haber kaynağı",
+                })
+        _news_cache[key] = (now, results)
+        return results
+    except (httpx.HTTPError, ET.ParseError) as exc:
+        logger.warning("News fetch failed: %s", type(exc).__name__)
+        raise HTTPException(503, "Güncel haber kaynağına şu anda ulaşılamıyor. Biraz sonra tekrar dene.")
+
+@app.get("/api/news")
+async def news(
+    request: Request,
+    category: str = Query(default="gundem", max_length=30),
+    q: str | None = Query(default=None, max_length=120),
+):
+    limit_request(request, maximum=20)
+    query = q.strip() if q else NEWS_CATEGORIES.get(category, NEWS_CATEGORIES["gundem"])
+    items = await fetch_news(query, limit=10)
+    return {"app_name": "Yanımda AI", "query": query, "items": items, "updated_at": time.time()}
+
+def is_current_request(message: str) -> bool:
+    terms = (
+        "haber", "gündem", "son dakika", "bugün", "güncel", "şu an",
+        "en son", "son gelişme", "bugünkü", "dünkü", "bu hafta",
+        "bugün ne oldu", "son durum", "güncel durum",
+    )
+    lower = message.casefold()
+    return any(term in lower for term in terms)
+
+async def search_context(message: str) -> str:
+    # Google News RSS gives current, attributed headlines without exposing a key.
+    items = await fetch_news(message, limit=6)
+    if not items:
+        return "Güncel haber aramasında sonuç bulunamadı. Bunu açıkça belirt."
+    return "\n".join(
+        f"- {item['title']} | Kaynak: {item['source']} | Tarih: {item['published']} | URL: {item['url']}"
+        for item in items
+    )
 
 @app.post("/api/chat")
-def chat(payload: ChatRequest, request: Request):
-    enforce_rate_limit(request)
+async def chat(payload: ChatRequest, request: Request):
+    limit_request(request)
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
-        return {"reply": demo_reply(payload.message, payload.character), "mode": "demo", "provider": "none"}
+        return {
+            "reply": "Şu anda demo modundayım. Gerçek sohbet için Render ortam değişkenlerinde GROQ_API_KEY tanımlanmalı.",
+            "mode": "demo",
+            "app_name": "Yanımda AI",
+        }
 
-    messages = [{"role": "system", "content": CHARACTERS[payload.character]}]
-    messages.extend({"role": item.role, "content": item.content} for item in payload.history[-16:])
+    system_prompt = CHARACTERS[payload.character]
+    if is_current_request(payload.message):
+        try:
+            current_sources = await search_context(payload.message)
+            system_prompt += (
+                "\n\nGÜNCEL KAYNAKLAR (Google News RSS):\n"
+                + current_sources
+                + "\nKullanıcı güncel bilgi istiyor. Yalnızca bu kaynakların desteklediği "
+                "haberleri aktar; kaynak ve tarihleri belirt. Kaynakta olmayan ayrıntı "
+                "uydurma. Sonuç yoksa canlı kaynağa erişemediğini söyle."
+            )
+        except HTTPException:
+            system_prompt += (
+                "\n\nGüncel haber kaynağına erişilemedi. Güncelmiş gibi bilgi uydurma; "
+                "canlı haberleri şu anda doğrulayamadığını kullanıcıya söyle."
+            )
+
+    messages = [{"role": "system", "content": system_prompt}]
+    messages.extend(
+        {"role": item.role, "content": item.content}
+        for item in payload.history[-16:]
+    )
     messages.append({"role": "user", "content": payload.message})
 
     try:
-        client = OpenAI(api_key=api_key, base_url=GROQ_BASE_URL, timeout=45.0, max_retries=0)
+        client = OpenAI(
+            api_key=api_key,
+            base_url=GROQ_BASE_URL,
+            timeout=45.0,
+            max_retries=0,
+        )
         result = client.chat.completions.create(
             model=MODEL,
             messages=messages,
-            max_completion_tokens=700,
+            max_completion_tokens=800,
         )
-        answer = result.choices[0].message.content
-        if not answer or not answer.strip():
-            answer = "Bir an duraksadım. Bir kez daha söyler misin?"
-        return {"reply": answer.strip(), "mode": "ai", "provider": "groq", "model": MODEL}
+        answer = result.choices[0].message.content or "Bir an duraksadım. Tekrar söyler misin?"
+        return {
+            "reply": answer.strip(),
+            "mode": "ai",
+            "provider": "groq",
+            "app_name": "Yanımda AI",
+        }
     except AuthenticationError:
         logger.exception("Groq authentication failed")
-        raise HTTPException(502, "Groq API anahtarı kabul edilmedi. GROQ_API_KEY değerini kontrol et.")
+        raise HTTPException(502, "Groq API anahtarı kabul edilmedi. Render'daki GROQ_API_KEY değerini kontrol et.")
     except RateLimitError:
-        logger.exception("Groq rate limit or quota reached")
-        raise HTTPException(503, "Groq kullanım kotası veya hız sınırı aşıldı. Limitlerini kontrol et.")
+        logger.exception("Groq rate limit reached")
+        raise HTTPException(503, "Groq kullanım kotası veya hız sınırı aşıldı. Biraz bekleyip tekrar dene.")
     except (APIConnectionError, APITimeoutError):
-        logger.exception("Groq connection or timeout error")
+        logger.exception("Groq connection failed")
         raise HTTPException(503, "Groq servisine bağlanılamadı. Daha sonra tekrar dene.")
     except APIStatusError as exc:
-        logger.error("Groq returned HTTP %s", exc.status_code)
+        logger.error("Groq HTTP error: %s", exc.status_code)
         raise HTTPException(502, f"Groq isteği başarısız oldu (HTTP {exc.status_code}). Model ayarını kontrol et.")
     except Exception:
         logger.exception("Unexpected chat error")
-        raise HTTPException(500, "Beklenmeyen sunucu hatası. Render Application Logs bölümünü kontrol et.")
-
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run("app:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+        raise HTTPException(500, "Beklenmeyen sunucu hatası oluştu. Render Application Logs bölümünü kontrol et.")
