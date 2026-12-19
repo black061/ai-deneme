@@ -1,12 +1,6 @@
-
-"""Yanımda AI - Production-ready FastAPI backend."""
-
+"""Yanımda AI - FastAPI backend configured for Groq."""
 from __future__ import annotations
-
-import logging
-import os
-import time
-
+import logging, os, time
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Literal
@@ -14,67 +8,40 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from openai import OpenAI
+from openai import OpenAI, APIConnectionError, APITimeoutError, AuthenticationError, RateLimitError, APIStatusError
 from pydantic import BaseModel, Field, field_validator
-
-# --------------------------------------------------
-# AYARLAR
-# --------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("yanimda-ai")
 
-app = FastAPI(
-    title="Yanımda AI",
-    description="AI arkadaş sohbet platformu",
-    version="2.0.0"
-)
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+MODEL = os.getenv("OPENAI_MODEL", "openai/gpt-oss-120b").strip()
 
-if not STATIC_DIR.exists():
-    raise RuntimeError("static klasörü bulunamadı!")
+app = FastAPI(title="Yanımda AI", version="2.1.0")
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-app.mount(
-    "/static",
-    StaticFiles(directory=STATIC_DIR),
-    name="static"
-)
-
-MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
-WINDOW_SECONDS = 60
-MAX_REQUESTS = 18
-
-requests_by_ip: dict[str, deque] = defaultdict(deque)
-
-# --------------------------------------------------
-# KARAKTERLER
-# --------------------------------------------------
+_requests: dict[str, deque[float]] = defaultdict(deque)
+WINDOW_SECONDS, MAX_REQUESTS_PER_WINDOW = 60, 18
 
 CHARACTERS = {
-    "asya": """
-    Sen Asya adında bir kadın AI sohbet arkadaşısın.
-    Sıcak, doğal, samimi, neşeli ve empatik konuş.
-    Sohbeti ezberlenmiş cümlelerle sürdürme.
-    Kullanıcının söylediklerini dikkatle takip et.
-    Gerektiğinde espri yap ve doğal tepkiler ver.
-    Türkçe konuş.
-    """,
-
-    "emir": """
-    Sen Emir adında bir erkek AI sohbet arkadaşısın.
-    Samimi, rahat, esprili, anlayışlı ve doğal konuş.
-    Kullanıcının söylediklerini dikkatle takip et.
-    Gerektiğinde espri yap ve doğal tepkiler ver.
-    Türkçe konuş.
-    """
+    "asya": (
+        "Sen Asya adında sıcak, doğal, neşeli, dikkatli ve empatik bir kadın "
+        "AI sohbet arkadaşısın. Türkçe konuş. Kullanıcının üslubuna uyum sağla; "
+        "ezberlenmiş müşteri hizmetleri cümlelerinden kaçın. Önce mesajı yanıtla, "
+        "gerektiğinde tek ve doğal bir takip sorusu sor. İnsan olduğunu iddia etme; "
+        "sorulursa yapay zekâ olduğunu açıkça belirt. Duygusal baskı kurma."
+    ),
+    "emir": (
+        "Sen Emir adında samimi, esprili, sakin ve empatik bir erkek AI sohbet "
+        "arkadaşısın. Türkçe konuş. Kullanıcının üslubuna uyum sağla; doğal ve "
+        "rahat bir sohbet sürdür. Önce mesajı yanıtla, gerektiğinde tek bir takip "
+        "sorusu sor. İnsan olduğunu iddia etme; sorulursa yapay zekâ olduğunu "
+        "açıkça belirt. Duygusal baskı kurma."
+    ),
 }
-
-
-# --------------------------------------------------
-# VERİ MODELLERİ
-# --------------------------------------------------
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
@@ -88,14 +55,10 @@ class ChatMessage(BaseModel):
             raise ValueError("Mesaj boş olamaz.")
         return value
 
-
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=3000)
     character: Literal["asya", "emir"] = "asya"
-    history: list[ChatMessage] = Field(
-        default_factory=list,
-        max_length=20
-    )
+    history: list[ChatMessage] = Field(default_factory=list, max_length=20)
 
     @field_validator("message")
     @classmethod
@@ -105,203 +68,99 @@ class ChatRequest(BaseModel):
             raise ValueError("Mesaj boş olamaz.")
         return value
 
-
-# --------------------------------------------------
-# GÜVENLİK
-# --------------------------------------------------
-
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
-
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
     return response
 
-
-def enforce_rate_limit(request: Request):
+def enforce_rate_limit(request: Request) -> None:
     ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
-
-    bucket = requests_by_ip[ip]
-
+    bucket = _requests[ip]
     while bucket and now - bucket[0] > WINDOW_SECONDS:
         bucket.popleft()
-
-    if len(bucket) >= MAX_REQUESTS:
-        raise HTTPException(
-            status_code=429,
-            detail="Çok fazla mesaj gönderdin. Biraz bekle."
-        )
-
+    if len(bucket) >= MAX_REQUESTS_PER_WINDOW:
+        raise HTTPException(429, "Çok sık mesaj gönderildi. Biraz bekleyip tekrar dene.")
     bucket.append(now)
-
-
-# --------------------------------------------------
-# ANA SAYFA
-# --------------------------------------------------
 
 @app.get("/", include_in_schema=False)
 async def home():
     index_file = STATIC_DIR / "index.html"
-
     if not index_file.exists():
-        raise HTTPException(
-            status_code=500,
-            detail="Ana sayfa dosyası bulunamadı."
-        )
-
+        raise HTTPException(500, "static/index.html bulunamadı. static klasörünü koru.")
     return FileResponse(index_file)
-
-
-# --------------------------------------------------
-# SAĞLIK KONTROLÜ
-# --------------------------------------------------
 
 @app.get("/api/health")
 async def health():
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-
+    key_present = bool(os.getenv("GROQ_API_KEY", "").strip())
     return {
         "status": "ok",
         "service": "yanimda-ai",
-        "version": "2.0.0",
-        "ai_mode": "connected" if api_key else "demo",
-        "model": MODEL if api_key else None
+        "version": "2.1.0",
+        "provider": "groq",
+        "ai_mode": "configured" if key_present else "demo",
+        "model": MODEL if key_present else None,
+        "note": "Anahtar ortamda mevcut; gerçek sohbet isteği ayrıca test edilmeli."
+                if key_present else "Render'a GROQ_API_KEY eklenmeli."
     }
-
-
-# --------------------------------------------------
-# DEMO CEVAPLARI
-# --------------------------------------------------
 
 def demo_reply(message: str, character: str) -> str:
     text = message.casefold()
     name = "Asya" if character == "asya" else "Emir"
-
-    if any(x in text for x in ["merhaba", "selam", "hey"]):
+    if any(x in text for x in ("merhaba", "selam", "hey", "günaydın")):
         return f"Merhaba! Ben {name}. 😊 Bugün nasıl gidiyor?"
-
-    if any(x in text for x in ["nasılsın", "naber", "ne haber"]):
+    if any(x in text for x in ("nasılsın", "ne haber", "naber")):
         return "İyiyim, teşekkür ederim! Sen nasılsın?"
-
-    if any(x in text for x in ["üzgün", "yalnız", "moralim bozuk"]):
-        return "Bunu duyduğuma üzüldüm. İstersen anlat, seni dinliyorum."
-
+    if any(x in text for x in ("üzgün", "kötü", "moralim", "yalnız")):
+        return "Bunu yaşadığına üzüldüm. İstersen anlat, seni yargılamadan dinlerim."
     if "adın" in text:
         return f"Ben {name}. Seninle sohbet etmek güzel. 😊"
-
-    if any(x in text for x in ["teşekkür", "sağ ol"]):
+    if any(x in text for x in ("teşekkür", "sağ ol", "eyvallah")):
         return "Rica ederim! 😊"
-
-    return (
-        "Seni dinliyorum. Biraz daha anlatır mısın? "
-        "Şu anda demo modundayım; gerçek AI sohbeti için "
-        "sunucu API anahtarı gerekiyor."
-    )
-
-
-# --------------------------------------------------
-# OPENAI SOHBET
-# --------------------------------------------------
+    return "Seni dinliyorum. Şu anda demo modundayım; Render'da GROQ_API_KEY tanımlanmalı."
 
 @app.post("/api/chat")
 def chat(payload: ChatRequest, request: Request):
-
     enforce_rate_limit(request)
-
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-
-    # API anahtarı yoksa demo modu
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
-        return {
-            "reply": demo_reply(
-                payload.message,
-                payload.character
-            ),
-            "mode": "demo"
-        }
+        return {"reply": demo_reply(payload.message, payload.character), "mode": "demo", "provider": "none"}
 
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                CHARACTERS[payload.character]
-                + """
-                Kullanıcının diline ve sohbet tarzına uyum sağla.
-                Doğal ve akıcı Türkçe kullan.
-                Gereksiz uzun cevaplar verme.
-                Önce kullanıcının sorusunu cevapla.
-                Gerektiğinde tek bir takip sorusu sor.
-                İnsan olduğunu iddia etme.
-                Bir yapay zekâ olduğunu sorulursa açıkça belirt.
-                Kullanıcı üzerinde duygusal baskı oluşturma.
-                """
-            )
-        }
-    ]
-
-    for item in payload.history[-16:]:
-        messages.append({
-            "role": item.role,
-            "content": item.content
-        })
-
-    messages.append({
-        "role": "user",
-        "content": payload.message
-    })
+    messages = [{"role": "system", "content": CHARACTERS[payload.character]}]
+    messages.extend({"role": item.role, "content": item.content} for item in payload.history[-16:])
+    messages.append({"role": "user", "content": payload.message})
 
     try:
-        client = OpenAI(
-            api_key=api_key,
-            timeout=45.0,
-            max_retries=1
-        )
-
+        client = OpenAI(api_key=api_key, base_url=GROQ_BASE_URL, timeout=45.0, max_retries=0)
         result = client.chat.completions.create(
             model=MODEL,
             messages=messages,
-            temperature=0.8,
-            max_completion_tokens=650
+            max_completion_tokens=700,
         )
-
         answer = result.choices[0].message.content
-
         if not answer or not answer.strip():
-            answer = "Bir an duraksadım. Tekrar söyler misin?"
-
-        return {
-            "reply": answer.strip(),
-            "mode": "ai"
-        }
-
-    except Exception as exc:
-        logger.error(
-            "OpenAI request failed: %s",
-            type(exc).__name__
-        )
-
-        raise HTTPException(
-            status_code=502,
-            detail=(
-                "AI servisine ulaşılamadı. "
-                "API anahtarını, ödeme durumunu ve model ayarını kontrol et."
-            )
-        )
-
-
-# --------------------------------------------------
-# SUNUCU
-# --------------------------------------------------
+            answer = "Bir an duraksadım. Bir kez daha söyler misin?"
+        return {"reply": answer.strip(), "mode": "ai", "provider": "groq", "model": MODEL}
+    except AuthenticationError:
+        logger.exception("Groq authentication failed")
+        raise HTTPException(502, "Groq API anahtarı kabul edilmedi. GROQ_API_KEY değerini kontrol et.")
+    except RateLimitError:
+        logger.exception("Groq rate limit or quota reached")
+        raise HTTPException(503, "Groq kullanım kotası veya hız sınırı aşıldı. Limitlerini kontrol et.")
+    except (APIConnectionError, APITimeoutError):
+        logger.exception("Groq connection or timeout error")
+        raise HTTPException(503, "Groq servisine bağlanılamadı. Daha sonra tekrar dene.")
+    except APIStatusError as exc:
+        logger.error("Groq returned HTTP %s", exc.status_code)
+        raise HTTPException(502, f"Groq isteği başarısız oldu (HTTP {exc.status_code}). Model ayarını kontrol et.")
+    except Exception:
+        logger.exception("Unexpected chat error")
+        raise HTTPException(500, "Beklenmeyen sunucu hatası. Render Application Logs bölümünü kontrol et.")
 
 if __name__ == "__main__":
     import uvicorn
-
-    uvicorn.run(
-        "app:app",
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", "8000"))
-    )
+    uvicorn.run("app:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
