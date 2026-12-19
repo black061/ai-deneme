@@ -5,6 +5,8 @@ import logging
 import os
 import time
 import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urlparse, unquote
 from collections import defaultdict, deque
 from typing import Literal
 from urllib.parse import quote_plus
@@ -29,7 +31,7 @@ MODEL = os.getenv("OPENAI_MODEL", "openai/gpt-oss-120b").strip()
 NEWS_TTL = 300
 _news_cache: dict[str, tuple[float, list[dict]]] = {}
 
-app = FastAPI(title="Yanımda AI", version="3.0.0")
+app = FastAPI(title="Yanımda AI", version="3.1.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 _requests: dict[str, deque[float]] = defaultdict(deque)
@@ -113,12 +115,59 @@ async def health():
         "status": "ok",
         "service": "yanimda-ai",
         "app_name": "Yanımda AI",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "provider": "groq" if configured else None,
         "ai_mode": "configured" if configured else "demo",
         "model": MODEL if configured else None,
         "news": "google-news-rss",
     }
+
+
+class DuckDuckGoParser(HTMLParser):
+    """Extract ordinary web results from DuckDuckGo's HTML results page."""
+    def __init__(self):
+        super().__init__(); self.items=[]; self._link=None; self._snippet=None; self._capture=None
+    def handle_starttag(self, tag, attrs):
+        attrs=dict(attrs); classes=attrs.get("class", "").split()
+        if tag == "a" and "result__a" in classes:
+            self._link={"url":attrs.get("href", ""),"title":""}; self._capture="title"
+        elif tag in {"a", "div"} and "result__snippet" in classes:
+            self._snippet={"text":""}; self._capture="snippet"
+    def handle_data(self, data):
+        if self._capture == "title" and self._link is not None: self._link["title"] += data
+        elif self._capture == "snippet" and self._snippet is not None: self._snippet["text"] += data
+    def handle_endtag(self, tag):
+        if tag == "a" and self._capture == "title" and self._link is not None:
+            self.items.append({**self._link,"snippet":""}); self._link=None; self._capture=None
+        elif tag in {"a","div"} and self._capture == "snippet" and self._snippet is not None:
+            if self.items: self.items[-1]["snippet"] = self._snippet["text"].strip()
+            self._snippet=None; self._capture=None
+
+def normalize_search_url(raw: str) -> str:
+    if raw.startswith("//"): raw="https:"+raw
+    parsed=urlparse(raw)
+    if parsed.path.startswith("/l/"):
+        target=parse_qs(parsed.query).get("uddg",[""])[0]
+        if target: raw=unquote(target)
+    return raw if urlparse(raw).scheme in {"http","https"} else ""
+
+async def fetch_web_results(query: str, limit: int = 8) -> list[dict]:
+    url="https://html.duckduckgo.com/html/?q="+quote_plus(query)
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0),headers={"User-Agent":"Mozilla/5.0 (compatible; YanimdaAI/3.1)"},follow_redirects=True) as client:
+            response=await client.get(url); response.raise_for_status()
+        parser=DuckDuckGoParser(); parser.feed(response.text)
+        results=[]
+        for item in parser.items:
+            target=normalize_search_url(item["url"])
+            title=item["title"].strip()
+            if target and title and "duckduckgo.com" not in urlparse(target).netloc:
+                results.append({"title":title,"url":target,"snippet":item.get("snippet","").strip(),"source":urlparse(target).netloc})
+            if len(results)>=limit: break
+        return results
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Web research failed: %s",type(exc).__name__)
+        raise HTTPException(503,"Web arama servisine şu anda ulaşılamıyor. Biraz sonra tekrar dene.")
 
 async def fetch_news(query: str, limit: int = 8) -> list[dict]:
     key = query.casefold().strip()
@@ -161,6 +210,12 @@ async def fetch_news(query: str, limit: int = 8) -> list[dict]:
         logger.warning("News fetch failed: %s", type(exc).__name__)
         raise HTTPException(503, "Güncel haber kaynağına şu anda ulaşılamıyor. Biraz sonra tekrar dene.")
 
+@app.get("/api/research")
+async def research(request: Request, q: str = Query(min_length=2, max_length=180)):
+    limit_request(request, maximum=10)
+    items=await fetch_web_results(q.strip(),limit=8)
+    return {"app_name":"Yanımda AI","query":q,"items":items,"updated_at":time.time()}
+
 @app.get("/api/news")
 async def news(
     request: Request,
@@ -173,13 +228,12 @@ async def news(
     return {"app_name": "Yanımda AI", "query": query, "items": items, "updated_at": time.time()}
 
 def is_current_request(message: str) -> bool:
-    terms = (
-        "haber", "gündem", "son dakika", "bugün", "güncel", "şu an",
-        "en son", "son gelişme", "bugünkü", "dünkü", "bu hafta",
-        "bugün ne oldu", "son durum", "güncel durum",
-    )
-    lower = message.casefold()
-    return any(term in lower for term in terms)
+    terms = ("haber", "gündem", "son dakika", "bugün", "güncel", "şu an", "en son", "son gelişme", "bugünkü", "dünkü", "bu hafta", "bugün ne oldu", "son durum", "güncel durum")
+    return any(term in message.casefold() for term in terms)
+
+def is_research_request(message: str) -> bool:
+    terms=("araştır", "internette ara", "web'de ara", "webde ara", "kaynak bul", "karşılaştır", "incele")
+    return any(term in message.casefold() for term in terms)
 
 async def search_context(message: str) -> str:
     # Google News RSS gives current, attributed headlines without exposing a key.
@@ -252,18 +306,16 @@ async def chat(payload: ChatRequest, request: Request):
     if is_current_request(payload.message):
         try:
             current_sources = await search_context(payload.message)
-            system_prompt += (
-                "\n\nGÜNCEL KAYNAKLAR (Google News RSS):\n"
-                + current_sources
-                + "\nKullanıcı güncel bilgi istiyor. Yalnızca bu kaynakların desteklediği "
-                "haberleri aktar; kaynak ve tarihleri belirt. Kaynakta olmayan ayrıntı "
-                "uydurma. Sonuç yoksa canlı kaynağa erişemediğini söyle."
-            )
+            system_prompt += "\n\nGÜNCEL HABER KAYNAKLARI:\n" + current_sources + "\nYalnızca kaynakların desteklediği bilgileri aktar; kaynak ve tarihleri belirt, ayrıntı uydurma."
         except HTTPException:
-            system_prompt += (
-                "\n\nGüncel haber kaynağına erişilemedi. Güncelmiş gibi bilgi uydurma; "
-                "canlı haberleri şu anda doğrulayamadığını kullanıcıya söyle."
-            )
+            system_prompt += "\n\nHaber kaynağına erişilemedi. Güncelmiş gibi bilgi uydurma; bunu açıkça söyle."
+    elif is_research_request(payload.message):
+        try:
+            results=await fetch_web_results(payload.message,limit=6)
+            research_context="\n".join(f"- {x['title']} | {x['source']} | {x['snippet']} | {x['url']}" for x in results)
+            system_prompt += "\n\nWEB ARAŞTIRMA SONUÇLARI:\n"+research_context+"\nKullanıcının araştırma isteğini bu sonuçlara dayanarak yanıtla. Kaynak bağlantılarını ver; sonuçlarda olmayan bilgiyi uydurma."
+        except HTTPException:
+            system_prompt += "\n\nWeb araması şu anda başarısız. Bunu kullanıcıya bildir; araştırma yapmış gibi davranma."
 
     messages = [{"role": "system", "content": system_prompt}]
     messages.extend(

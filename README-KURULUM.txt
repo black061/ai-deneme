@@ -1,4 +1,4 @@
-YANIMDA AI v3.0 - GROQ + GÜNCEL HABERLER
+YANIMDA AI v3.1 - GROQ + SESLİ SOHBET + WEB ARAŞTIRMA + HABERLER
 
 Bu paket mevcut koyu arayüzü koruyarak güncel haber alanı ve Yanımda AI markalamasını ekler.
 

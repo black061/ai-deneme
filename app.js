@@ -128,70 +128,78 @@ $("clearBtn").addEventListener("click", () => {
 $("voiceReply").addEventListener("change", (e) => { if (!e.target.checked) stopSpeaking(); });
 
 async function startMic() {
-  const button = $("micBtn");
-  // Pressing again stops the recording and sends it to Groq for Turkish transcription.
+  const button = $("micBtn"), status = $("micStatus");
+  // Tekrar basıldığında kayıt durur; kendiliğinden kapanması için zamanlayıcı yoktur.
   if (mediaRecorder && mediaRecorder.state === "recording") {
-    button.textContent = "Ses işleniyor…";
-    button.disabled = true;
+    button.textContent = "Ses işleniyor…"; button.disabled = true;
+    status.textContent = "Kaydın gönderiliyor…";
     mediaRecorder.stop();
     return;
   }
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    alert("Bu tarayıcı mikrofon kaydını desteklemiyor. Güncel Chrome veya Edge kullan ve siteyi HTTPS üzerinden aç.");
+    alert("Bu tarayıcı mikrofon kaydını desteklemiyor. Güncel Chrome veya Edge ve HTTPS kullan.");
     return;
   }
   try {
-    micStream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
-    audioChunks = [];
-    const mimeCandidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    micStream = stream; audioChunks = [];
+    const mimeCandidates = ["audio/webm;codecs=opus","audio/webm","audio/ogg;codecs=opus"];
     const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type));
-    mediaRecorder = mimeType ? new MediaRecorder(micStream, {mimeType}) : new MediaRecorder(micStream);
-    mediaRecorder.ondataavailable = (event) => { if (event.data && event.data.size) audioChunks.push(event.data); };
-    mediaRecorder.onerror = () => {
-      button.disabled = false; button.textContent = "Mikrofon";
-      alert("Mikrofon kaydı sırasında hata oluştu. Mikrofon iznini ve cihaz bağlantısını kontrol et.");
-      cleanupMic();
+    const recorder = mimeType ? new MediaRecorder(stream,{mimeType}) : new MediaRecorder(stream);
+    mediaRecorder = recorder;
+    recorder.ondataavailable = (event) => { if (event.data?.size) audioChunks.push(event.data); };
+    recorder.onerror = (event) => {
+      const detail = event.error?.message || "Tarayıcı kayıt hatası";
+      cleanupMic(); button.disabled=false; button.textContent="Mikrofon"; status.textContent="Mikrofon hatası";
+      alert(`Mikrofon kaydı kesildi: ${detail}`);
     };
-    mediaRecorder.onstop = async () => {
-      const type = mediaRecorder?.mimeType || mimeType || "audio/webm";
-      const blob = new Blob(audioChunks, {type});
+    // Tarayıcı/işletim sistemi mikrofon izini kapatırsa sebebi gizleme.
+    stream.getAudioTracks().forEach(track => {
+      track.addEventListener("ended", () => {
+        if (mediaRecorder === recorder && recorder.state === "recording") {
+          status.textContent = "Mikrofon bağlantısı kesildi";
+          button.classList.remove("listening");
+        }
+      });
+    });
+    recorder.onstop = async () => {
+      const type = recorder.mimeType || mimeType || "audio/webm";
+      const blob = new Blob(audioChunks,{type});
       cleanupMic();
       if (!blob.size) {
-        button.disabled = false; button.textContent = "Mikrofon";
-        alert("Ses kaydı boş geldi. Mikrofonuna konuşup tekrar dene.");
-        return;
+        button.disabled=false; button.textContent="Mikrofon"; status.textContent="Boş kayıt";
+        alert("Ses kaydı boş geldi. Mikrofon iznini ve giriş cihazını kontrol et."); return;
       }
+      status.textContent = "Ses yazıya çevriliyor…";
       try {
         const ext = type.includes("ogg") ? "ogg" : type.includes("mp4") ? "mp4" : "webm";
-        const form = new FormData();
-        form.append("file", blob, `microphone.${ext}`);
-        const response = await fetch("/api/transcribe", {method:"POST", body:form});
-        const data = await response.json().catch(() => ({}));
+        const form = new FormData(); form.append("file",blob,`microphone.${ext}`);
+        const response = await fetch("/api/transcribe",{method:"POST",body:form});
+        const data = await response.json().catch(()=>({}));
         if (!response.ok) throw new Error(data.detail || `Ses işleme hatası (${response.status})`);
         const transcript = (data.text || "").trim();
         if (!transcript) throw new Error("Konuşman yazıya çevrilemedi. Tekrar deneyebilir misin?");
         $("messageInput").value = transcript;
         await send(transcript);
-      } catch (error) {
-        alert(error.message || "Ses karşıya gönderilemedi. Tekrar dene.");
-      } finally {
-        button.disabled = false; button.textContent = "Mikrofon";
-      }
+        status.textContent = "Yanıt hazır";
+      } catch(error) {
+        status.textContent = "Ses gönderilemedi";
+        alert(error.message || "Ses karşıya gönderilemedi.");
+      } finally { button.disabled=false; button.textContent="Başlat"; }
     };
-    mediaRecorder.start(250);
-    button.textContent = "Bitir ve gönder";
-    button.classList.add("listening");
-  } catch (error) {
-    cleanupMic(); button.disabled = false; button.textContent = "Mikrofon";
-    const reason = error?.name === "NotAllowedError" ? "Mikrofon izni reddedildi. Adres çubuğundaki site ayarlarından Mikrofon → İzin ver yap." : error?.name === "NotFoundError" ? "Bilgisayarda mikrofon bulunamadı." : `Mikrofon açılamadı: ${error?.message || "bilinmeyen hata"}`;
-    alert(reason);
+    recorder.start(1000);
+    button.textContent="Konuşmayı bitir"; button.classList.add("listening");
+    status.textContent="Dinliyorum… Bitirmek için düğmeye bas";
+  } catch(error) {
+    cleanupMic(); button.disabled=false; button.textContent="Başlat";
+    const reason = error?.name === "NotAllowedError" ? "Mikrofon izni reddedildi. Site ayarlarından Mikrofon → İzin ver yap." : error?.name === "NotFoundError" ? "Bilgisayarda mikrofon bulunamadı." : `Mikrofon açılamadı: ${error?.message || "bilinmeyen hata"}`;
+    status.textContent="Mikrofon açılamadı"; alert(reason);
   }
 }
 function cleanupMic() {
-  if (micStream) micStream.getTracks().forEach((track) => track.stop());
-  micStream = null; mediaRecorder = null; audioChunks = [];
-  const button = $("micBtn");
-  if (button) button.classList.remove("listening");
+  if (micStream) micStream.getTracks().forEach(track=>track.stop());
+  micStream=null; mediaRecorder=null; audioChunks=[];
+  const button=$("micBtn"); if(button) button.classList.remove("listening");
 }
 $("micBtn").addEventListener("click", startMic);
 $("infoBtn").addEventListener("click", () => alert("Yanımda AI: Asya ve Emir karakterleriyle sohbet edebilir, güncel haberleri görüntüleyebilirsin."));
@@ -224,4 +232,24 @@ async function loadNews(category = newsCategory) {
 }
 document.querySelectorAll(".news-tab").forEach((b) => b.addEventListener("click", () => loadNews(b.dataset.category)));
 $("refreshNews").addEventListener("click", () => loadNews(newsCategory));
+async function runResearch() {
+  const input=$("researchInput"), query=input.value.trim(); if(!query) return;
+  const list=$("newsList"); list.innerHTML='<p class="news-empty">Araştırma yapılıyor…</p>';
+  try {
+    const response=await fetch(`/api/research?q=${encodeURIComponent(query)}`,{cache:"no-store"});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(data.detail || "Araştırma yapılamadı.");
+    list.replaceChildren();
+    if(!data.items?.length){list.textContent="Bu konuda doğrulanabilir sonuç bulunamadı.";return;}
+    data.items.forEach(item=>{
+      const card=document.createElement("a"); card.className="news-item"; card.href=safeLink(item.url); card.target="_blank"; card.rel="noopener noreferrer";
+      const source=document.createElement("small"); source.textContent=item.source || "Web sonucu";
+      const title=document.createElement("b"); title.textContent=item.title;
+      const snippet=document.createElement("time"); snippet.textContent=item.snippet || "Kaynağı açarak ayrıntıları incele.";
+      card.append(source,title,snippet); list.append(card);
+    });
+  } catch(error){list.textContent=error.message;}
+}
+$("researchBtn").addEventListener("click",runResearch);
+$("researchInput").addEventListener("keydown",e=>{if(e.key==="Enter")runResearch();});
 checkHealth(); loadNews();

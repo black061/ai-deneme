@@ -45,10 +45,11 @@
         </div>
         <div class="quick-settings">
           <div class="setting"><div class="setting-icon">♫</div><div><b>Sesli yanıt</b><small>Yanıtları seslendir</small></div><label class="switch"><input type="checkbox" id="voiceReply" checked><span></span></label></div>
-          <div class="setting"><div class="setting-icon">🎙</div><div><b>Mikrofon</b><small>Konuşarak mesaj gönder</small></div><button class="mic-small" id="micBtn">Başlat</button></div>
+          <div class="setting"><div class="setting-icon">🎙</div><div><b>Mikrofon</b><small id="micStatus">Sen bitirene kadar kayıt açık kalır</small></div><button class="mic-small" id="micBtn">Başlat</button></div>
         </div>
         <section class="news-card">
           <div class="news-head"><div><span class="eyebrow">CANLI HABER AKIŞI</span><h2>Günün haberleri</h2></div><button class="refresh-btn" id="refreshNews">↻ Yenile</button></div>
+          <div class="research-bar"><input id="researchInput" type="search" placeholder="İnternette araştırmak istediğin konuyu yaz…"><button id="researchBtn" type="button">Araştır</button></div>
           <div class="news-tabs">
             <button class="news-tab active" data-category="gundem">Gündem</button>
             <button class="news-tab" data-category="dunya">Dünya</button>
