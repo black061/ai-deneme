@@ -1,0 +1,6 @@
+[
+  "tests/test_app.py::test_demo_chat_without_api_key",
+  "tests/test_app.py::test_health_endpoint",
+  "tests/test_app.py::test_home_serves_site",
+  "tests/test_app.py::test_rejects_invalid_character"
+]
